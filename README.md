@@ -24,12 +24,18 @@ All images come from Red Hat registries:
 
 | Component       | Image (default)                                                                |
 |-----------------|--------------------------------------------------------------------------------|
-| Zabbix server   | `registry.connect.redhat.com/zabbix/zabbix-server-pgsql-70:7.0`                |
-| Zabbix web      | `registry.connect.redhat.com/zabbix/zabbix-web-nginx-pgsql-70:7.0`             |
-| Zabbix proxy    | `registry.connect.redhat.com/zabbix/zabbix-proxy-pgsql-70:7.0`                 |
-| Zabbix agent 2  | `registry.connect.redhat.com/zabbix/zabbix-agent2-70:7.0`                      |
+| Zabbix server   | `registry.connect.redhat.com/zabbix/zabbix-server-pgsql-70:latest`             |
+| Zabbix web      | `registry.connect.redhat.com/zabbix/zabbix-web-pgsql-70:latest`                |
+| Zabbix proxy    | `registry.connect.redhat.com/zabbix/zabbix-proxy-mysql-70:latest`              |
+| Zabbix agent 2  | `registry.connect.redhat.com/zabbix/zabbix-agent2-70:latest`                   |
 | PostgreSQL      | `registry.redhat.io/rhel9/postgresql-16:latest`                                |
+| MySQL (proxy)   | `registry.redhat.io/rhel9/mysql-80:latest` (only when `--profile proxy`)       |
 | Init container  | locally built from `registry.access.redhat.com/ubi9-minimal:latest`            |
+
+> Note on the proxy: Red Hat's certified registry only ships
+> `zabbix-proxy-mysql-70` (no pgsql/sqlite3 variant). The proxy therefore
+> uses MySQL even though the server uses PostgreSQL. Both engines come
+> from the Red Hat registry.
 
 Each image is configurable. To re-target an internal artifactory, override
 the registry prefix vars in `install/local/.env`:
@@ -89,7 +95,7 @@ After the web profile is up:
 |----------|------------------------------------------------------------------------|
 | *(none)* | `postgres`, `zabbix-server`                                            |
 | `web`    | `zabbix-web`, `zabbix-init` (deploys definitions on first run)         |
-| `proxy`  | `proxy-postgres`, `zabbix-proxy`                                       |
+| `proxy`  | `proxy-mysql`, `zabbix-proxy`                                          |
 | `agents` | `zabbix-agent-01`, `zabbix-agent-02`                                   |
 
 ## Definitions

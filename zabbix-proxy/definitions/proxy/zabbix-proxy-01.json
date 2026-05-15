@@ -1,0 +1,5 @@
+{
+  "name": "zabbix-proxy-01",
+  "operating_mode": 0,
+  "description": "Sandbox proxy (active mode, MySQL-backed)"
+}

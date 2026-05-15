@@ -147,6 +147,7 @@ declare -A KEY_FIELD=(
   [mediatype]=name
   [usergroup]=name
   [user]=username
+  [proxy]=name
   [host]=host
 )
 declare -A ID_FIELD=(
@@ -154,6 +155,7 @@ declare -A ID_FIELD=(
   [mediatype]=mediatypeid
   [usergroup]=usrgrpid
   [user]=userid
+  [proxy]=proxyid
   [host]=hostid
 )
 
@@ -299,7 +301,7 @@ fi
 [ -d "${DEFS_DIR}" ] || die "DEFS_DIR=${DEFS_DIR} does not exist"
 
 # Order matters: dependencies before dependents.
-for resource in hostgroup mediatype usergroup user host; do
+for resource in hostgroup mediatype usergroup user proxy host; do
   log "Deploying ${resource} definitions..."
   deploy_resource_type "${resource}"
 done

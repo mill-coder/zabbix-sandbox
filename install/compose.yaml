@@ -47,7 +47,18 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # Zabbix server — core monitoring engine
+  # Zabbix server — core monitoring engine.
+  #
+  # The Red Hat-certified zabbix-server image is bare: it has no entrypoint
+  # script (does not template /etc/zabbix/zabbix_server.conf from env vars)
+  # and does not auto-import its DB schema (community image does both).
+  # We wrap its launch ourselves: append DB settings to the conf, import
+  # the bundled schema on a fresh DB, then exec the server. The schema
+  # import is idempotent (skipped if the `users` table already exists).
+  #
+  # The schema import lives here rather than in a separate init container
+  # to sidestep a podman-compose 1.5 dependency-graph bug with chains of
+  # `service_completed_successfully` deps.
   # ---------------------------------------------------------------------------
   zabbix-server:
     image: ${ZABBIX_SERVER_IMAGE}
@@ -59,6 +70,31 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
       - ZBX_STARTPROXYPOLLERS=${ZBX_STARTPROXYPOLLERS:-1}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        echo "[bootstrap] writing DB settings to zabbix_server.conf..."
+        cat >> /etc/zabbix/zabbix_server.conf <<EOF
+        DBHost=$$DB_SERVER_HOST
+        DBPort=$$DB_SERVER_PORT
+        DBName=$$POSTGRES_DB
+        DBUser=$$POSTGRES_USER
+        DBPassword=$$POSTGRES_PASSWORD
+        StartProxyPollers=$$ZBX_STARTPROXYPOLLERS
+        LogType=console
+        EOF
+        export PGHOST=$$DB_SERVER_HOST PGPORT=$$DB_SERVER_PORT
+        export PGUSER=$$POSTGRES_USER PGPASSWORD=$$POSTGRES_PASSWORD PGDATABASE=$$POSTGRES_DB
+        echo "[bootstrap] checking for Zabbix schema..."
+        if psql -tAc "select 1 from users limit 1" >/dev/null 2>&1; then
+          echo "[bootstrap] schema present, skipping import."
+        else
+          echo "[bootstrap] importing schema (this takes ~30s)..."
+          zcat /usr/share/doc/zabbix-server-postgresql/create.sql.gz | psql -v ON_ERROR_STOP=1 -q
+          echo "[bootstrap] schema import complete."
+        fi
+        exec /usr/sbin/zabbix_server --foreground -c /etc/zabbix/zabbix_server.conf
     ports:
       - "${ZABBIX_SERVER_PORT}:10051"
     networks:
@@ -141,24 +177,26 @@ services:
 
   # ---------------------------------------------------------------------------
   # Zabbix proxy (opt-in via --profile proxy)
-  # Uses its own PostgreSQL container so the proxy DB stays isolated from the
-  # server DB — closer to a realistic split-host deployment.
+  # The proxy uses MySQL because Red Hat only certifies the MySQL backend
+  # for zabbix-proxy (no zabbix-proxy-pgsql-70 image exists in the
+  # registry). Server still runs on PostgreSQL.
   # ---------------------------------------------------------------------------
-  proxy-postgres:
-    image: ${POSTGRES_IMAGE}
-    container_name: proxy-postgres
+  proxy-mysql:
+    image: ${MYSQL_IMAGE}
+    container_name: proxy-mysql
     profiles:
       - proxy
     environment:
-      - POSTGRESQL_USER=${PROXY_POSTGRES_USER}
-      - POSTGRESQL_PASSWORD=${PROXY_POSTGRES_PASSWORD}
-      - POSTGRESQL_DATABASE=${PROXY_POSTGRES_DB}
+      - MYSQL_USER=${PROXY_MYSQL_USER}
+      - MYSQL_PASSWORD=${PROXY_MYSQL_PASSWORD}
+      - MYSQL_DATABASE=${PROXY_MYSQL_DATABASE}
+      - MYSQL_ROOT_PASSWORD=${PROXY_MYSQL_ROOT_PASSWORD}
     volumes:
-      - proxy-postgres-data:/var/lib/pgsql/data
+      - proxy-mysql-data:/var/lib/mysql/data
     networks:
       - zabbix
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${PROXY_POSTGRES_USER} -d ${PROXY_POSTGRES_DB}"]
+      test: ["CMD-SHELL", "mysqladmin ping -u${PROXY_MYSQL_USER} -p${PROXY_MYSQL_PASSWORD} --silent"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -173,17 +211,17 @@ services:
       - ZBX_HOSTNAME=${ZABBIX_PROXY_NAME}
       - ZBX_SERVER_HOST=zabbix-server
       - ZBX_SERVER_PORT=10051
-      - DB_SERVER_HOST=proxy-postgres
-      - DB_SERVER_PORT=5432
-      - POSTGRES_USER=${PROXY_POSTGRES_USER}
-      - POSTGRES_PASSWORD=${PROXY_POSTGRES_PASSWORD}
-      - POSTGRES_DB=${PROXY_POSTGRES_DB}
+      - DB_SERVER_HOST=proxy-mysql
+      - DB_SERVER_PORT=3306
+      - MYSQL_USER=${PROXY_MYSQL_USER}
+      - MYSQL_PASSWORD=${PROXY_MYSQL_PASSWORD}
+      - MYSQL_DATABASE=${PROXY_MYSQL_DATABASE}
     ports:
       - "${ZABBIX_PROXY_PORT}:10051"
     networks:
       - zabbix
     depends_on:
-      proxy-postgres:
+      proxy-mysql:
         condition: service_healthy
       zabbix-server:
         condition: service_healthy
@@ -231,7 +269,7 @@ services:
 volumes:
   postgres-data:
     driver: local
-  proxy-postgres-data:
+  proxy-mysql-data:
     driver: local
 
 networks:
