@@ -2,7 +2,7 @@
   "username": "org-admin",
   "name": "Org",
   "surname": "Admin",
-  "passwd": "OrgAdmin123!",
+  "passwd": "Sandbox-Pa55w0rd!",
   "_role_name": "Super admin role",
   "_usrgrps_names": ["org-admins"]
 }

@@ -2,7 +2,7 @@
   "username": "org-viewer",
   "name": "Org",
   "surname": "Viewer",
-  "passwd": "OrgViewer123!",
+  "passwd": "Sandbox-Pa55w0rd!",
   "_role_name": "User role",
   "_usrgrps_names": ["org-viewers"]
 }

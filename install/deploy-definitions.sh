@@ -32,22 +32,37 @@ warn() { printf '[deploy-definitions] WARN: %s\n' "$*" >&2; }
 die()  { printf '[deploy-definitions] ERROR: %s\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
-# Wait for API
+# Wait for API. Two stages: HTTP responds (apiinfo.version) -> DB-backed call
+# succeeds. Without the second stage we race against zabbix-server's initial
+# schema import, which the web tier doesn't gate on.
 # ---------------------------------------------------------------------------
 log "Waiting for Zabbix API at ${ZBX_API_URL} (timeout ${WAIT_TIMEOUT}s)..."
 elapsed=0
+api_http_ready=false
+db_ready=false
 while [ "${elapsed}" -lt "${WAIT_TIMEOUT}" ]; do
-  if curl -fsS -o /dev/null -w '%{http_code}' "${ZBX_API_URL}" \
-       -H 'Content-Type: application/json-rpc' \
-       --data '{"jsonrpc":"2.0","method":"apiinfo.version","params":{},"id":1}' \
-       2>/dev/null | grep -q '^200$'; then
-    log "Zabbix API is reachable."
-    break
+  resp=$(curl -fsS "${ZBX_API_URL}" -H 'Content-Type: application/json-rpc' \
+        --data '{"jsonrpc":"2.0","method":"apiinfo.version","params":{},"id":1}' \
+        2>/dev/null || true)
+  if echo "${resp}" | jq -e '.result' >/dev/null 2>&1; then
+    [ "${api_http_ready}" = "false" ] && log "  Zabbix API HTTP layer up (version=$(echo "${resp}"|jq -r .result))."
+    api_http_ready=true
+    # Probe a DB-backed call. user.checkAuthentication with a junk token returns
+    # a clean error when DB is reachable; if the DB is missing it returns
+    # "Error connecting to database".
+    db_resp=$(curl -fsS "${ZBX_API_URL}" -H 'Content-Type: application/json-rpc' \
+          --data '{"jsonrpc":"2.0","method":"user.checkAuthentication","params":{"sessionid":"probe"},"id":1}' \
+          2>/dev/null || true)
+    if ! echo "${db_resp}" | jq -e '.error.data | tostring | contains("connecting to database")' >/dev/null 2>&1; then
+      log "  Zabbix DB-backed API ready."
+      db_ready=true
+      break
+    fi
   fi
   sleep 3
   elapsed=$((elapsed + 3))
 done
-[ "${elapsed}" -lt "${WAIT_TIMEOUT}" ] || die "Zabbix API not reachable after ${WAIT_TIMEOUT}s"
+[ "${db_ready}" = "true" ] || die "Zabbix API/DB not ready after ${WAIT_TIMEOUT}s"
 
 # ---------------------------------------------------------------------------
 # JSON-RPC helper
@@ -55,8 +70,11 @@ done
 # ---------------------------------------------------------------------------
 AUTH=""
 RPC_ID=0
+# api_call <method> <params-json> [quiet]
+#   quiet=quiet -> on API error, return non-zero instead of dying (callers
+#                  that want to retry, e.g. login fallback).
 api_call() {
-  local method="$1" params="$2"
+  local method="$1" params="$2" quiet="${3:-}"
   RPC_ID=$((RPC_ID + 1))
   local req
   if [ -n "${AUTH}" ] && [ "${method}" != "user.login" ] && [ "${method}" != "apiinfo.version" ]; then
@@ -69,6 +87,7 @@ api_call() {
   local resp
   resp=$(curl -fsS -H 'Content-Type: application/json-rpc' --data "${req}" "${ZBX_API_URL}")
   if echo "${resp}" | jq -e '.error' >/dev/null 2>&1; then
+    [ "${quiet}" = "quiet" ] && return 1
     local err
     err=$(echo "${resp}" | jq -c '.error')
     die "API call ${method} failed: ${err} -- request: ${req}"
@@ -83,13 +102,15 @@ login() {
   local user="$1" password="$2"
   local res
   res=$(api_call user.login "$(jq -n --arg u "${user}" --arg p "${password}" \
-        '{username:$u, password:$p}')") || return 1
+        '{username:$u, password:$p}')" quiet) || return 1
   AUTH=$(echo "${res}" | tr -d '"')
   [ -n "${AUTH}" ] && [ "${AUTH}" != "null" ]
 }
 
 log "Authenticating as ${ZBX_ADMIN_USER}..."
+on_original_password=true
 if ! login "${ZBX_ADMIN_USER}" "${ZBX_ADMIN_PASSWORD}"; then
+  on_original_password=false
   if [ -n "${ZBX_ADMIN_NEW_PASSWORD}" ] && login "${ZBX_ADMIN_USER}" "${ZBX_ADMIN_NEW_PASSWORD}"; then
     log "Already logged in with rotated password."
   else
@@ -100,22 +121,21 @@ fi
 # ---------------------------------------------------------------------------
 # Rotate the default admin password (only when still on the factory default)
 # ---------------------------------------------------------------------------
-if [ -n "${ZBX_ADMIN_NEW_PASSWORD}" ] && [ "${ZBX_ADMIN_PASSWORD}" != "${ZBX_ADMIN_NEW_PASSWORD}" ]; then
-  current_pwd_works=true
-  # Re-check we're on the original password (login would have already failed otherwise)
-  if [ "${current_pwd_works}" = "true" ]; then
+if [ "${on_original_password}" = "true" ] \
+   && [ -n "${ZBX_ADMIN_NEW_PASSWORD}" ] \
+   && [ "${ZBX_ADMIN_PASSWORD}" != "${ZBX_ADMIN_NEW_PASSWORD}" ]; then
     log "Rotating admin password..."
     admin_id=$(api_call user.get "$(jq -n --arg u "${ZBX_ADMIN_USER}" \
                 '{filter:{username:[$u]}, output:["userid"]}')" | jq -r '.[0].userid')
     if [ -n "${admin_id}" ] && [ "${admin_id}" != "null" ]; then
-      api_call user.update "$(jq -n --arg id "${admin_id}" --arg p "${ZBX_ADMIN_NEW_PASSWORD}" \
-        '{userid:$id, passwd:$p}')" >/dev/null
+      # Zabbix 7.0 requires the current password when rotating your own.
+      api_call user.update "$(jq -n --arg id "${admin_id}" --arg p "${ZBX_ADMIN_NEW_PASSWORD}" --arg cp "${ZBX_ADMIN_PASSWORD}" \
+        '{userid:$id, current_passwd:$cp, passwd:$p}')" >/dev/null
       # Re-authenticate with the new password
       AUTH=""
       login "${ZBX_ADMIN_USER}" "${ZBX_ADMIN_NEW_PASSWORD}" || die "Re-login after rotation failed."
       log "Admin password rotated."
     fi
-  fi
 fi
 
 # ---------------------------------------------------------------------------

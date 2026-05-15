@@ -9,4 +9,7 @@
 ARG BASE_IMAGE=registry.access.redhat.com/ubi9-minimal:latest
 FROM ${BASE_IMAGE}
 
-RUN microdnf install -y curl jq bash && microdnf clean all
+# UBI9-minimal already ships curl-minimal and bash; jq + findutils are
+# what the deploy script needs on top.
+RUN microdnf install -y jq findutils && microdnf clean all
+

@@ -200,7 +200,7 @@ services:
       - agents
     environment:
       - ZBX_HOSTNAME=${ZABBIX_AGENT1_HOSTNAME}
-      - ZBX_SERVER_HOST=zabbix-server,zabbix-proxy
+      - ZBX_SERVER_HOST=${ZABBIX_AGENT_SERVER_HOSTS:-zabbix-server}
       - ZBX_PASSIVE_ALLOW=true
       - ZBX_ACTIVE_ALLOW=true
     networks:
@@ -218,7 +218,7 @@ services:
       - agents
     environment:
       - ZBX_HOSTNAME=${ZABBIX_AGENT2_HOSTNAME}
-      - ZBX_SERVER_HOST=zabbix-server,zabbix-proxy
+      - ZBX_SERVER_HOST=${ZABBIX_AGENT_SERVER_HOSTS:-zabbix-server}
       - ZBX_PASSIVE_ALLOW=true
       - ZBX_ACTIVE_ALLOW=true
     networks:

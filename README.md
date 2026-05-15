@@ -3,7 +3,7 @@
 A local **Zabbix 7.0** sandbox running on Podman / Podman Desktop, built
 exclusively from Red Hat-certified container images and designed to run in
 **air-gapped environments** with image names overridable from a private
-artifactory.
+registry.
 
 ## Goals
 
@@ -79,8 +79,9 @@ Helper scripts in `install/local/`:
 After the web profile is up:
 
 - Web UI: <http://localhost:8080>
-- Default login: `Admin` / `changeme` (rotated by the init container —
-  see `ZABBIX_ADMIN_NEW_PASSWORD`).
+- Default login: `Admin` / `LocalSandbox-7.0` (rotated by the init
+  container from the factory `Admin`/`zabbix` on first run — see
+  `ZABBIX_ADMIN_NEW_PASSWORD`).
 
 ## Compose profiles
 
