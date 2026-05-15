@@ -1,0 +1,27 @@
+{
+  "name": "org-generic-webhook",
+  "type": "4",
+  "status": "0",
+  "script": "try { var req = new HttpRequest(); req.addHeader('Content-Type: application/json'); var resp = req.post(JSON.parse(value).url, JSON.stringify({text: JSON.parse(value).message})); return resp; } catch (err) { Zabbix.log(3, 'webhook error: ' + err); throw 'failed: ' + err; }",
+  "process_tags": "0",
+  "show_event_menu": "0",
+  "timeout": "10s",
+  "parameters": [
+    {"name": "url", "value": "https://mattermost.example.org/hooks/REPLACE_ME"},
+    {"name": "message", "value": "{ALERT.MESSAGE}"}
+  ],
+  "message_templates": [
+    {
+      "eventsource": "0",
+      "recovery": "0",
+      "subject": "Problem: {EVENT.NAME}",
+      "message": "*PROBLEM* on `{HOST.NAME}` — {EVENT.NAME} (severity: {EVENT.SEVERITY})"
+    },
+    {
+      "eventsource": "0",
+      "recovery": "1",
+      "subject": "Resolved: {EVENT.NAME}",
+      "message": "*RESOLVED* on `{HOST.NAME}` — {EVENT.NAME}"
+    }
+  ]
+}

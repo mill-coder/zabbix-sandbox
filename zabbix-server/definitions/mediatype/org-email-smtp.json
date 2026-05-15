@@ -1,0 +1,26 @@
+{
+  "name": "org-email-smtp",
+  "type": "0",
+  "smtp_server": "smtp.example.org",
+  "smtp_port": "25",
+  "smtp_helo": "example.org",
+  "smtp_email": "zabbix-alerts@example.org",
+  "smtp_security": "0",
+  "smtp_authentication": "0",
+  "content_type": "1",
+  "status": "0",
+  "message_templates": [
+    {
+      "eventsource": "0",
+      "recovery": "0",
+      "subject": "Problem: {EVENT.NAME}",
+      "message": "Problem started at {EVENT.TIME} on {EVENT.DATE}\nProblem name: {EVENT.NAME}\nHost: {HOST.NAME}\nSeverity: {EVENT.SEVERITY}\n\nOriginal problem ID: {EVENT.ID}"
+    },
+    {
+      "eventsource": "0",
+      "recovery": "1",
+      "subject": "Resolved: {EVENT.NAME}",
+      "message": "Problem has been resolved at {EVENT.RECOVERY.TIME} on {EVENT.RECOVERY.DATE}\nProblem name: {EVENT.NAME}\nHost: {HOST.NAME}\nSeverity: {EVENT.SEVERITY}\n\nOriginal problem ID: {EVENT.ID}"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+# Claude Code project docs (private, never committed)
+CLAUDE.md
+claude/
+.claude/
+
+# MCP config (dev tooling)
+.mcp.json
+.playwright-mcp/
+
+# Scratch / working files
+tmp/
+*.log
+
+# Environment files with secrets
+*.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor / IDE
+*.swp
+*.swo
+*~
+.idea/
+.vscode/

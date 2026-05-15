@@ -1,0 +1,242 @@
+# Zabbix 7.0 sandbox — shared Compose definition
+#
+# All container images are configurable via the .env file (per-image vars +
+# REGISTRY prefix). For air-gapped deployments, point the registry vars at
+# your internal artifactory and pre-load the images there.
+#
+# Usage (single-command startup — init container handles definitions):
+#
+# Base stack (Postgres + Zabbix server only):
+#   podman compose -f install/compose.yaml --env-file install/local/.env up -d
+#
+# + Web frontend (--profile web):
+#   podman compose -f install/compose.yaml --env-file install/local/.env --profile web up -d
+#
+# + Proxy (--profile proxy, brings its own Postgres):
+#   podman compose -f install/compose.yaml --env-file install/local/.env --profile web --profile proxy up -d
+#
+# + Two agents (--profile agents):
+#   podman compose -f install/compose.yaml --env-file install/local/.env --profile web --profile agents up -d
+#
+# Full stack:
+#   podman compose -f install/compose.yaml --env-file install/local/.env \
+#     --profile web --profile proxy --profile agents up -d
+
+services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL — backing store for the Zabbix server and web frontend
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: ${POSTGRES_IMAGE}
+    container_name: postgres
+    environment:
+      - POSTGRESQL_USER=${POSTGRES_USER}
+      - POSTGRESQL_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRESQL_DATABASE=${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/pgsql/data
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    networks:
+      - zabbix
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Zabbix server — core monitoring engine
+  # ---------------------------------------------------------------------------
+  zabbix-server:
+    image: ${ZABBIX_SERVER_IMAGE}
+    container_name: zabbix-server
+    environment:
+      - DB_SERVER_HOST=postgres
+      - DB_SERVER_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - ZBX_STARTPROXYPOLLERS=${ZBX_STARTPROXYPOLLERS:-1}
+    ports:
+      - "${ZABBIX_SERVER_PORT}:10051"
+    networks:
+      - zabbix
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "echo -e '\\x00\\x00\\x00\\x00' | nc -w 2 127.0.0.1 10051 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Zabbix web frontend (opt-in via --profile web)
+  # ---------------------------------------------------------------------------
+  zabbix-web:
+    image: ${ZABBIX_WEB_IMAGE}
+    container_name: zabbix-web
+    profiles:
+      - web
+    environment:
+      - DB_SERVER_HOST=postgres
+      - DB_SERVER_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - ZBX_SERVER_HOST=zabbix-server
+      - ZBX_SERVER_PORT=10051
+      - PHP_TZ=${PHP_TZ:-UTC}
+    ports:
+      - "${ZABBIX_WEB_PORT}:8080"
+    networks:
+      - zabbix
+    depends_on:
+      zabbix-server:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsSL http://localhost:8080/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Init: deploy organisational definitions (host groups, users, media types,
+  # hosts) via the Zabbix JSON-RPC API. Requires the web frontend to be up
+  # because the API is exposed by the web tier.
+  # ---------------------------------------------------------------------------
+  zabbix-init:
+    image: ${INIT_IMAGE}
+    build: ./images/init
+    container_name: zabbix-init
+    profiles:
+      - web
+    environment:
+      - ZBX_API_URL=http://zabbix-web:8080/api_jsonrpc.php
+      - ZBX_ADMIN_USER=${ZABBIX_ADMIN_USER:-Admin}
+      - ZBX_ADMIN_PASSWORD=${ZABBIX_ADMIN_PASSWORD:-zabbix}
+      - ZBX_ADMIN_NEW_PASSWORD=${ZABBIX_ADMIN_NEW_PASSWORD:-}
+      - DEPLOY_DEFINITIONS=${DEPLOY_DEFINITIONS:-true}
+      - DEFS_DIR=/definitions
+      - WAIT_TIMEOUT=180
+    volumes:
+      - ./deploy-definitions.sh:/scripts/deploy-definitions.sh:ro,Z
+      - ../zabbix-server/definitions:/definitions/server:ro,Z
+      - ../zabbix-web/definitions:/definitions/web:ro,Z
+      - ../zabbix-agent/definitions:/definitions/agent:ro,Z
+      - ../zabbix-proxy/definitions:/definitions/proxy:ro,Z
+    entrypoint: ["bash", "/scripts/deploy-definitions.sh"]
+    networks:
+      - zabbix
+    depends_on:
+      zabbix-web:
+        condition: service_healthy
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # Zabbix proxy (opt-in via --profile proxy)
+  # Uses its own PostgreSQL container so the proxy DB stays isolated from the
+  # server DB — closer to a realistic split-host deployment.
+  # ---------------------------------------------------------------------------
+  proxy-postgres:
+    image: ${POSTGRES_IMAGE}
+    container_name: proxy-postgres
+    profiles:
+      - proxy
+    environment:
+      - POSTGRESQL_USER=${PROXY_POSTGRES_USER}
+      - POSTGRESQL_PASSWORD=${PROXY_POSTGRES_PASSWORD}
+      - POSTGRESQL_DATABASE=${PROXY_POSTGRES_DB}
+    volumes:
+      - proxy-postgres-data:/var/lib/pgsql/data
+    networks:
+      - zabbix
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PROXY_POSTGRES_USER} -d ${PROXY_POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  zabbix-proxy:
+    image: ${ZABBIX_PROXY_IMAGE}
+    container_name: zabbix-proxy
+    profiles:
+      - proxy
+    environment:
+      - ZBX_HOSTNAME=${ZABBIX_PROXY_NAME}
+      - ZBX_SERVER_HOST=zabbix-server
+      - ZBX_SERVER_PORT=10051
+      - DB_SERVER_HOST=proxy-postgres
+      - DB_SERVER_PORT=5432
+      - POSTGRES_USER=${PROXY_POSTGRES_USER}
+      - POSTGRES_PASSWORD=${PROXY_POSTGRES_PASSWORD}
+      - POSTGRES_DB=${PROXY_POSTGRES_DB}
+    ports:
+      - "${ZABBIX_PROXY_PORT}:10051"
+    networks:
+      - zabbix
+    depends_on:
+      proxy-postgres:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Zabbix agents (opt-in via --profile agents — two instances)
+  # ---------------------------------------------------------------------------
+  zabbix-agent-01:
+    image: ${ZABBIX_AGENT_IMAGE}
+    container_name: zabbix-agent-01
+    hostname: ${ZABBIX_AGENT1_HOSTNAME}
+    profiles:
+      - agents
+    environment:
+      - ZBX_HOSTNAME=${ZABBIX_AGENT1_HOSTNAME}
+      - ZBX_SERVER_HOST=zabbix-server,zabbix-proxy
+      - ZBX_PASSIVE_ALLOW=true
+      - ZBX_ACTIVE_ALLOW=true
+    networks:
+      - zabbix
+    depends_on:
+      zabbix-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+  zabbix-agent-02:
+    image: ${ZABBIX_AGENT_IMAGE}
+    container_name: zabbix-agent-02
+    hostname: ${ZABBIX_AGENT2_HOSTNAME}
+    profiles:
+      - agents
+    environment:
+      - ZBX_HOSTNAME=${ZABBIX_AGENT2_HOSTNAME}
+      - ZBX_SERVER_HOST=zabbix-server,zabbix-proxy
+      - ZBX_PASSIVE_ALLOW=true
+      - ZBX_ACTIVE_ALLOW=true
+    networks:
+      - zabbix
+    depends_on:
+      zabbix-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+    driver: local
+  proxy-postgres-data:
+    driver: local
+
+networks:
+  zabbix:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.21.0.0/24

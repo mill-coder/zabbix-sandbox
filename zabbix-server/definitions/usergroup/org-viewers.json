@@ -1,0 +1,10 @@
+{
+  "name": "org-viewers",
+  "users_status": 0,
+  "gui_access": 0,
+  "_hostgroup_rights_by_name": [
+    {"name": "org/linux-servers",  "permission": 2},
+    {"name": "org/network",        "permission": 2},
+    {"name": "org/zabbix-infra",   "permission": 2}
+  ]
+}

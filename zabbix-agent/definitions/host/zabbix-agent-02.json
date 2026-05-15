@@ -1,0 +1,16 @@
+{
+  "host": "zabbix-agent-02",
+  "name": "zabbix-agent-02 (sandbox)",
+  "interfaces": [
+    {
+      "type": 1,
+      "main": 1,
+      "useip": 0,
+      "ip": "",
+      "dns": "zabbix-agent-02",
+      "port": "10050"
+    }
+  ],
+  "_groups_names": ["org/linux-servers"],
+  "_templates_names": ["Linux by Zabbix agent"]
+}

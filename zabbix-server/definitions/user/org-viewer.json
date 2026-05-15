@@ -1,0 +1,8 @@
+{
+  "username": "org-viewer",
+  "name": "Org",
+  "surname": "Viewer",
+  "passwd": "OrgViewer123!",
+  "_role_name": "User role",
+  "_usrgrps_names": ["org-viewers"]
+}

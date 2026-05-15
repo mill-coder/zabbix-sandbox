@@ -1,0 +1,8 @@
+{
+  "username": "org-admin",
+  "name": "Org",
+  "surname": "Admin",
+  "passwd": "OrgAdmin123!",
+  "_role_name": "Super admin role",
+  "_usrgrps_names": ["org-admins"]
+}
